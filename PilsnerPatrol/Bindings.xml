@@ -1,0 +1,8 @@
+<Bindings>
+    <Binding name="PILSNERPATROL_ADDTARGET" header="PILSNERPATROL" category="ADDONS">
+        PilsnerPatrol_AddTarget()
+    </Binding>
+    <Binding name="PILSNERPATROL_WINDOW" category="ADDONS">
+        PilsnerPatrol_Toggle()
+    </Binding>
+</Bindings>
