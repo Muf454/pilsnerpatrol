@@ -2,7 +2,7 @@
 ## Title: PilsnerPatrol
 ## Notes: A kill-on-sight list shared with your guild: enemy players and enemy guilds, an alert when one comes into view, sightings and kills told to the guild. Open world only.
 ## Author: PilsnerPatrol authors
-## Version: 0.1.1
+## Version: 0.1.2
 ## SavedVariables: PilsnerPatrolDB
 ## DefaultState: enabled
 
@@ -16,5 +16,6 @@ Kills.lua
 Death.lua
 Menu.lua
 UI.lua
+Box.lua
 Dialog.lua
 Slash.lua

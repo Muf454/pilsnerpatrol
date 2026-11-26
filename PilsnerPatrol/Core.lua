@@ -5,11 +5,12 @@
 --     to PilsnerPatrolDB.errors (capped) and never reaches the player;
 --   * every value read from the game goes through ns.plain (Forever marks identities
 --     "secret" inside instances; a secret value is treated as missing);
---   * the addon never targets, never acts in combat, never sends chat by itself (addon
---     messages only) and never changes a setting of the game.
+--   * the addon never targets by itself (only the target box's secure buttons do, on the
+--     player's click), never changes a secure frame in combat, never sends chat by itself
+--     (addon messages only) and never changes a setting of the game.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "0.1.1"
+ns.VERSION = "0.1.2"
 ns.modules = {}
 ns.NO_GUILD = "(no guild)"
 
@@ -212,6 +213,10 @@ ns.On("ADDON_LOADED", function(name)
   if s.prompt == nil then s.prompt = true end
   s.muted = s.muted or {}
   s.window = s.window or {}
+  s.box = s.box or {}
+  if s.box.auto == nil then s.box.auto = true end
+  if s.box.pinned == nil then s.box.pinned = false end
+  if s.box.locked == nil then s.box.locked = false end
   ns.db = db
 end)
 

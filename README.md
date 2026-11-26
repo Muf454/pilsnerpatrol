@@ -1,6 +1,6 @@
 # PilsnerPatrol
 
-A kill-on-sight list for World of Warcraft: Forever that your whole guild shares. Put an enemy player or an enemy guild on the list, and every guild member with the addon gets an alert when one of them comes into view, sees where they were last seen, and can add a vote. Version 0.1.0, Interface 16001.
+A kill-on-sight list for World of Warcraft: Forever that your whole guild shares. Put an enemy player or an enemy guild on the list, and every guild member with the addon gets an alert when one of them comes into view, sees where they were last seen, and can add a vote. Version 0.1.2, Interface 16001.
 
 Everyone in the guild may add, change and remove entries. Each guild has its own list; an alt in another guild keeps a separate one. Nothing leaves the game: the list is shared through the guild's addon channel only.
 
@@ -14,6 +14,7 @@ Everyone in the guild may add, change and remove entries. Each guild has its own
 - **Tooltip.** "Kill on sight (Hunted, 12 votes): note (by X)" and "Last seen: ..." on a listed player; "KoS guild" on a member of a listed guild.
 - **Killed by a player.** After a death in the open world a small prompt offers to add whoever killed you. It never adds by itself, and it goes away after 30 seconds or when you release.
 - **Kills.** Your kills of listed players are counted and shared as a guild leaderboard (see "How reliable is the kill count").
+- **Target box.** A small window that lists the listed players detected around you right now (nameplate, target, mouseover), newest first, at most five, each name in its heat colour with how long ago it was seen. **Click a name to target that player.** A name goes a minute after it was last seen (it stays while their nameplate shows). It opens by itself when a listed player is detected and hides when nobody is near; drag it by its title. In combat the list is frozen: the names stay clickable, a player who shows up in combat waits grey ("after combat"), one who left stays grey ("gone") while a click would still target them, and everything is put in order when combat ends.
 - **Expiry.** A player entry that nobody has renewed for 30 days (seen, voted for, changed or added again) expires. Guild entries stay. A removed or expired entry can be restored for 60 days.
 
 ## Using it
@@ -37,6 +38,10 @@ Open the window with `/pp` (or `/kos`, or the key binding "Open the kill-on-sigh
 | `/pp restore <name>` | Bring back a removed or expired entry (within 60 days) |
 | `/pp note <name>: <note>` | Change a note |
 | `/pp vote <name>`, `/pp unvote <name>` | Your vote |
+| `/pp box` | Open or close the target box (also a key binding) |
+| `/pp box auto on\|off` | Open the target box by itself when a listed player is detected (default on) |
+| `/pp box pin`, `/pp box unpin` | Keep the target box on screen also when empty |
+| `/pp box lock`, `/pp box unlock`, `/pp box reset` | Lock its place, or put it back where it started |
 | `/pp killer [note]` | Add whoever killed you last |
 | `/pp here` | Targets seen in your zone in the last 30 minutes |
 | `/pp list`, `/pp kills` | Print the list or the leaderboard |
@@ -52,7 +57,7 @@ Open the window with `/pp` (or `/kos`, or the key binding "Open the kill-on-sigh
 - **Turn enemy nameplates on** (the "Show Enemy Name Plates" key, V by default). With them off the addon only notices players you target or mouse over; it tells you once per session and does not change the setting for you.
 - **Range is about 40 yards**, the reach of nameplates. Enemies further away or out of sight are not noticed.
 - **Nothing happens in dungeons, raids, battlegrounds and arenas.** The client hides players' identities there. Duel opponents are ignored too.
-- The addon never targets anyone, never acts in combat, never writes in chat for you and never changes a setting. It only listens, shows and, on your click or command, changes the list.
+- The addon never targets anyone by itself: only a click on a name in the target box does, one target per click, through a secure button (a "/targetexact" macro). It never changes a secure frame in combat, never writes in chat for you and never changes a setting. It only listens, shows and, on your click or command, changes the list.
 
 ## How the sync works
 
@@ -104,7 +109,8 @@ PilsnerPatrolDB = {
       },
     },
   },
-  settings = { sound = true, spotted = true, prompt = true, muted = {}, window = {} },
+  settings = { sound = true, spotted = true, prompt = true, muted = {}, window = {},
+               box = { auto = true, pinned = false, locked = false } },   -- plus the box's position
   errors = { { 1794300000, "where", "message" } },   -- the last 20 errors the addon caught
   debug = {},                                        -- what /pp debug reports
 }

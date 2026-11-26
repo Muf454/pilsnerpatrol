@@ -5,4 +5,7 @@
     <Binding name="PILSNERPATROL_WINDOW" category="ADDONS">
         PilsnerPatrol_Toggle()
     </Binding>
+    <Binding name="PILSNERPATROL_BOX" category="ADDONS">
+        PilsnerPatrol_Box()
+    </Binding>
 </Bindings>

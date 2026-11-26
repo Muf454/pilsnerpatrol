@@ -35,6 +35,9 @@ local function widget(client, kind, name)
   end
   function f:GetText() return self.text or "" end
   function f:GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
+  function f:GetLeft() return rawget(self, "left") or 100 end
+  function f:GetTop() return rawget(self, "top") or 500 end
+  function f:SetHeight(h) self.height = h end
   function f:SetFocus() client.focus = self end
   function f:ClearFocus() if client.focus == self then client.focus = nil end end
   return setmetatable(f, { __index = function() return function() return widget(client, "Region") end end })
@@ -163,6 +166,40 @@ function Client:see(token, u)
   else self:fire("NAME_PLATE_UNIT_ADDED", token) end
 end
 
+-- Combat lockdown starts after the "disabled" event's handlers and is over before the
+-- "enabled" event's, as on the client.
+function Client:enterCombat()
+  self:fire("PLAYER_REGEN_DISABLED")
+  self.combat = true
+end
+function Client:leaveCombat()
+  self.combat = false
+  self:fire("PLAYER_REGEN_ENABLED")
+end
+
+-- The player's mouse click on a secure button: what SecureActionButtonTemplate does with a
+-- "macro" button. /cleartarget and /targetexact (with [noexists]) are understood; the target
+-- is whichever unit the test put under that exact name in self.reachable.
+function Client:click(frame)
+  assert(frame and frame.secure, "not a secure button")
+  if not frame:IsShown() then return false end
+  local kind = frame.attrs.type1 or frame.attrs.type
+  if kind ~= "macro" then return false end
+  self.clicks[#self.clicks + 1] = frame.attrs.macrotext
+  for line in (frame.attrs.macrotext or ""):gmatch("[^\n]+") do
+    if line == "/cleartarget" then
+      self.targeted = nil
+    else
+      local cond, name = line:match("^/targetexact%s+(%[[^%]]*%])%s*(.+)$")
+      if not cond then name = line:match("^/targetexact%s+(.+)$") end
+      if name and not (cond == "[noexists]" and self.targeted) then
+        if self.reachable[name] then self.targeted = name end
+      end
+    end
+  end
+  return true
+end
+
 function Client:slash(text) self.env.SlashCmdList.PILSNERPATROL(text) end
 function Client:hash() return (self.ns.Data.Hashes(self.ns.store)) end
 function Client:player(name) return self.ns.store.players[self.ns.Data.Key(name)] end
@@ -186,6 +223,7 @@ function World:client(name, opts)
     zone = opts.zone or "Stranglethorn Vale", sub = opts.sub or "", instance = false, combat = false, lockdown = false,
     throttle = { tokens = 10, at = world.clock }, throttled = 0, online = true, recap = nil,
     guid = "Player-1-" .. name:gsub("%W", ""), seed = 0, roster = opts.roster,
+    secureOps = {}, blocked = {}, clicks = {}, reachable = {}, selfTargets = {},
   }, Client)
   for i = 1, #name do c.seed = (c.seed * 31 + name:byte(i)) % 2147483647 end
   local function random(a, b)
@@ -211,8 +249,33 @@ function World:client(name, opts)
     c.printed[#c.printed + 1] = table.concat(parts, " ")
   end
   env.issecretvalue = function(v) return v == H.SECRET end
-  env.CreateFrame = function(kind, frameName)
+  env.CreateFrame = function(kind, frameName, _, template)
     local f = widget(c, kind, frameName)
+    if type(template) == "string" and template:find("Secure") then
+      -- A secure frame: every change is recorded, and one made in combat lockdown is
+      -- refused as the client refuses it (c.blocked; a test asserts it stays empty). The
+      -- addon must never click it itself (c.selfTargets).
+      f.secure, f.attrs, f.vis = true, {}, true
+      local function guard(op, apply)
+        f[op] = function(self, ...)
+          local call = { frame = frameName, op = op, args = { ... } }
+          if c.combat then
+            c.blocked[#c.blocked + 1] = call
+            return
+          end
+          c.secureOps[#c.secureOps + 1] = call
+          return apply(self, ...)
+        end
+      end
+      guard("SetAttribute", function(self, k, v) self.attrs[k] = v end)
+      guard("Show", function(self) self.vis = true end)
+      guard("Hide", function(self) self.vis = false end)
+      guard("SetPoint", function(self, ...) self.point = { ... } end)
+      guard("ClearAllPoints", function(self) self.point = nil end)
+      guard("SetSize", function() end)
+      function f:GetAttribute(k) return self.attrs[k] end
+      function f:Click() c.selfTargets[#c.selfTargets + 1] = "Click " .. tostring(frameName) end
+    end
     c.frames[#c.frames + 1] = f
     if frameName then c.named[frameName] = f end
     return f
@@ -299,6 +362,10 @@ function World:client(name, opts)
   env.Menu = { ModifyMenu = function(tag, fn) c.menus[tag] = fn end }
   env.C_DeathRecap = { GetRecapEvents = function() return c.recap end }
   env.StartDuel = function() end
+  -- Protected: an addon calling these by itself would be blocked; the tests assert never.
+  for _, fn in ipairs({ "TargetUnit", "TargetByName", "TargetNearestEnemy", "AssistUnit", "FocusUnit", "RunMacroText" }) do
+    env[fn] = function(...) c.selfTargets[#c.selfTargets + 1] = fn .. " " .. tostring((...)) end
+  end
   env.hooksecurefunc = function(fnName, hook)
     local original = env[fnName]
     env[fnName] = function(...)

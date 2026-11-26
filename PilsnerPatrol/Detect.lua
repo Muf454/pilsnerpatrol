@@ -71,6 +71,7 @@ function Detect.Check(unit)
   if not match then return end
   if ns.Kills then ns.Kills.Observe(unit, info) end
   if info.dead then return end
+  if ns.Box then ns.Box.Seen(info, match, unit) end
   local clock, now = ns.Clock(), ns.Now()
   local zone, sub = ns.Zone(), ns.str(ns.try(GetSubZoneText)) or ""
   -- Last seen is kept up to date here whether or not the guild is told this time.

@@ -11,6 +11,7 @@ local HELP = {
   "/pp guild [<guild name>[: <note>]]: add a guild (no name: your target's guild).",
   "/pp remove <name>, /pp removeguild <name>, /pp restore <name> (within 60 days).",
   "/pp note <name>: <note> changes a note. /pp vote <name> and /pp unvote <name>: your vote.",
+  "/pp box: the target box (listed players near you; click a name to target). /pp box auto on|off, pin, unpin, lock, unlock, reset.",
   "/pp killer [note]: add whoever killed you last. /pp here: who was seen in your zone.",
   "/pp list, /pp kills, /pp sync, /pp sound on|off, /pp spotted on|off, /pp prompt on|off|reset.",
   "/pp mute <member>, /pp unmute <member>: ignore a member's changes on this computer. /pp debug: sync and kill checks.",
@@ -155,6 +156,7 @@ function commands.debug()
     printf(("debug: %d errors recorded; the last: %s: %s"):format(#ns.db.errors, tostring(last[2]), tostring(last[3])))
   end
 end
+function commands.box(rest) printf(ns.Box.Command(rest)) end
 function commands.help() for _, line in ipairs(HELP) do printf(line) end end
 
 function Slash.Run(msg)
@@ -173,5 +175,10 @@ SlashCmdList.PILSNERPATROL = ns.Safe("slash", Slash.Run)
 BINDING_HEADER_PILSNERPATROL = "PilsnerPatrol"
 BINDING_NAME_PILSNERPATROL_ADDTARGET = "Add target to kill on sight"
 BINDING_NAME_PILSNERPATROL_WINDOW = "Open the kill-on-sight list"
+BINDING_NAME_PILSNERPATROL_BOX = "Open or close the target box"
 PilsnerPatrol_AddTarget = ns.Safe("binding", function() ns.Dialog.Open({ mode = "add" }) end)
 PilsnerPatrol_Toggle = ns.Safe("binding", function() ns.UI.Toggle() end)
+PilsnerPatrol_Box = ns.Safe("binding", function()
+  local said = ns.Box.Command("")
+  if said:find("^you are in combat") then printf(said) end -- else the box itself is the answer
+end)
