@@ -1,0 +1,11 @@
+package-as: PilsnerPatrol
+
+move-folders:
+  PilsnerPatrol/PilsnerPatrol: PilsnerPatrol
+
+ignore:
+  - test
+  - scripts
+  - docs
+  - check.sh
+  - .gitignore
