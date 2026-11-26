@@ -6,6 +6,8 @@
 --     guid, class, level, guild,                       what was read off the unit
 --     seenAt, seenZone, seenSub, seenBy,               last seen (merges by its own time)
 --     votes[memberKey] = { name, at, on }              one vote per guild member
+--     bounties[memberKey] = { name, gold, at }         one pledge per guild member; gold 0 =
+--                                                      withdrawn (kept as a marker)
 --   guilds[key]   name, note, addedBy, addedAt, modBy, modAt, status
 --   kills[memberKey] = { name, total, victims[victimKey] = { name, guild, count, lastAt, zone } }
 -- Unknown values are "" or 0, never nil. Times are server time (seconds).
@@ -16,7 +18,11 @@
 --   * last seen: the higher seenAt wins, apart from the entry, so a sighting never fights
 --     with a note edit;
 --   * a vote: the higher `at` wins, per voter;
---   * a kill counter: the higher count wins, so nobody can lower one.
+--   * a kill counter: the higher count wins, so nobody can lower one;
+--   * a bounty pledge: the higher `at` wins, per pledger; a tie goes to the withdrawal.
+-- A pledge lives in its player's entry, so it goes when the entry is removed or expires and
+-- is back when the entry is restored. Pledges have a hash of their own (Data.BountyHashes):
+-- the list's hash stays what a 0.1.0 client works out, so mixed versions agree on it.
 -- A removed or expired entry stays as a tombstone for TOMBSTONE seconds (it can be restored
 -- in that time), then it is dropped.
 local _, ns = ...
@@ -30,6 +36,8 @@ Data.SKEW = 300             -- a time further ahead than this is clamped to now
 Data.NOTE_MAX = 100         -- bytes; the dialog shows what really fits (Data.NoteRoom)
 Data.MAX_MSG = 240          -- bytes per addon message (the client's limit is 255)
 Data.BUCKETS = 32
+Data.BOUNTY_BUCKETS = 8     -- pledges are hashed apart from the list
+Data.GOLD_MAX = 9999        -- a pledge is 1 to this many gold, whole gold only
 
 -- Heat: how many members have voted for a player. Highest threshold first.
 Data.TIERS = {
@@ -148,7 +156,7 @@ local function newPlayer(name)
   return {
     name = name, note = "", addedBy = "", addedAt = 0, modBy = "", modAt = 0, status = "active",
     guid = "", class = "", level = 0, guild = "",
-    seenAt = 0, seenZone = "", seenSub = "", seenBy = "", votes = {},
+    seenAt = 0, seenZone = "", seenSub = "", seenBy = "", votes = {}, bounties = {},
   }
 end
 local function newGuild(name)
@@ -188,6 +196,39 @@ function Data.HasVote(entry, member)
   return key(entry.addedBy) == key(member)
 end
 
+-- The bounty on an entry: the total in gold and the pledges with gold, largest first:
+-- { { name, gold, at } ... }.
+function Data.Bounty(entry)
+  local total, list = 0, {}
+  for _, p in pairs(entry.bounties or {}) do
+    if p.gold > 0 then
+      total = total + p.gold
+      list[#list + 1] = p
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.gold ~= b.gold then return a.gold > b.gold end
+    return a.name < b.name
+  end)
+  return total, list
+end
+
+-- "Bounty 40g: Anna 25g, Bob 15g", or nil without one. `names`: "set by Anna, Bob" instead.
+function Data.BountyText(entry, names)
+  local total, list = Data.Bounty(entry)
+  if total == 0 then return nil end
+  local parts = {}
+  for i, p in ipairs(list) do
+    if i > 5 then
+      parts[#parts + 1] = ("%d more"):format(#list - 5)
+      break
+    end
+    parts[#parts + 1] = names and p.name or (p.name .. " " .. p.gold .. "g")
+  end
+  if names then return ("bounty %dg set by %s"):format(total, table.concat(parts, ", ")) end
+  return ("Bounty %dg: %s"):format(total, table.concat(parts, ", "))
+end
+
 -- The last time a player entry was renewed: added, changed, seen or voted for.
 function Data.Renewed(entry)
   local at = math.max(entry.modAt, entry.seenAt or 0)
@@ -212,6 +253,7 @@ end
 --   G  guild    name modAt modBy status addedAt addedBy note
 --   V  vote     player voter at on
 --   K  kills    member victim count lastAt zone victimGuild
+--   O  bounty   player pledger at gold                 (since 0.2.0; 0.1.0 ignores the type)
 local function join(...) return table.concat({ ... }, SEP) end
 
 local function playerWire(e, by, zone, sub, guild, guid, note)
@@ -281,7 +323,8 @@ function Data.Fit(text, room)
   return note, room - #esc(note)
 end
 
--- Item ids: "p:<key>", "g:<key>", "v:<player key>\t<voter key>", "k:<member key>\t<victim key>".
+-- Item ids: "p:<key>", "g:<key>", "v:<player key>\t<voter key>", "k:<member key>\t<victim key>",
+-- "o:<player key>\t<pledger key>".
 function Data.Wire(store, id)
   local kind, rest = id:sub(1, 1), id:sub(3)
   if kind == "p" then
@@ -300,6 +343,11 @@ function Data.Wire(store, id)
     local member = mk and store.kills[mk]
     local v = member and member.victims[vk]
     return v and join(Data.PROTOCOL, "K", esc(member.name), esc(v.name), tostring(v.count), b36(v.lastAt), esc(trim(v.zone, 40)), esc(v.guild))
+  elseif kind == "o" then
+    local pk, mk = rest:match("^(.-)\t(.*)$")
+    local e = pk and store.players[pk]
+    local p = e and e.bounties and e.bounties[mk]
+    return p and join(Data.PROTOCOL, "O", esc(e.name), esc(p.name), b36(p.at), tostring(p.gold))
   end
   return nil
 end
@@ -346,6 +394,12 @@ function Data.Decode(fields)
     if member == "" or victim == "" or not count or count < 1 or count > 100000 or count ~= math.floor(count) or not lastAt then return nil end
     return { type = "K", id = "k:" .. key(member) .. "\t" .. key(victim), owner = member, by = member,
       member = member, victim = { name = victim, guild = text(fields, 8), count = count, lastAt = lastAt, zone = text(fields, 7, 40) } }
+  elseif kind == "O" then
+    local player, pledger, at = text(fields, 3), text(fields, 4), un36(fields[5])
+    local gold = (fields[6] or ""):match("^%d%d?%d?%d?$") and tonumber(fields[6])
+    if player == "" or pledger == "" or not at or not gold or gold > Data.GOLD_MAX then return nil end
+    return { type = "O", id = "o:" .. key(player) .. "\t" .. key(pledger), key = key(player), owner = pledger, by = pledger,
+      pledge = { name = pledger, gold = gold, at = at } }
   end
   return nil
 end
@@ -368,6 +422,12 @@ end
 local function voteNewer(a, b)
   if a.at ~= b.at then return a.at > b.at end
   if a.on ~= b.on then return not a.on end
+  return a.name > b.name
+end
+local function pledgeNewer(a, b)
+  if a.at ~= b.at then return a.at > b.at end
+  if (a.gold == 0) ~= (b.gold == 0) then return a.gold == 0 end
+  if a.gold ~= b.gold then return a.gold > b.gold end
   return a.name > b.name
 end
 local function killNewer(a, b)
@@ -479,6 +539,21 @@ function Data.Merge(store, item, now)
       return true, false
     end
     return false, killNewer(mine, v)
+  elseif item.type == "O" then
+    local e = store.players[item.key]
+    if not e then return false, false end -- the entry comes first; the next sync repairs it
+    local p = item.pledge
+    if p.at > limit then p.at = now end
+    e.bounties = e.bounties or {}
+    local mk = key(p.name)
+    local mine = e.bounties[mk]
+    if not mine or pledgeNewer(p, mine) then
+      item.was = mine and mine.gold or 0
+      e.bounties[mk] = { name = p.name, gold = p.gold, at = p.at }
+      touched()
+      return true, false
+    end
+    return false, pledgeNewer(mine, p)
   end
   return false, false
 end
@@ -551,6 +626,42 @@ function Data.Hashes(store)
     full[#full + 1] = ("%08x"):format(sums[i])
   end
   return ("%08x"):format(hash(table.concat(full))), table.concat(parts)
+end
+
+-- Pledges, hashed apart from the list. A pledge sits in its player's bucket.
+local function bountyBucket(playerKey) return bucketOf("p:" .. playerKey) % Data.BOUNTY_BUCKETS end
+function Data.BountyItems(store)
+  local items = {}
+  for k, e in pairs(store.players) do
+    for mk in pairs(e.bounties or {}) do
+      items[#items + 1] = { id = "o:" .. k .. "\t" .. mk, bucket = bountyBucket(k) }
+    end
+  end
+  table.sort(items, function(a, b) return a.id < b.id end)
+  return items
+end
+
+-- Returns the pledges' hash (8 hex digits) and their buckets, 5 hex digits each.
+function Data.BountyHashes(store)
+  local sums = {}
+  for i = 0, Data.BOUNTY_BUCKETS - 1 do sums[i] = 0 end
+  for _, item in ipairs(Data.BountyItems(store)) do
+    sums[item.bucket] = (sums[item.bucket] + Data.Digest(store, item.id)) % 4294967296
+  end
+  local parts, full = {}, {}
+  for i = 0, Data.BOUNTY_BUCKETS - 1 do
+    parts[#parts + 1] = ("%05x"):format(sums[i] % 1048576)
+    full[#full + 1] = ("%08x"):format(sums[i])
+  end
+  return ("%08x"):format(hash(table.concat(full))), table.concat(parts)
+end
+
+function Data.BountyBucketItems(store, buckets)
+  local ids = {}
+  for _, item in ipairs(Data.BountyItems(store)) do
+    if buckets[item.bucket] then ids[#ids + 1] = item.id end
+  end
+  return ids
 end
 
 -- The ids in the buckets named (a set of bucket numbers), entries before votes.
@@ -656,6 +767,22 @@ function Data.Vote(store, k, me, on, now)
   e.votes[key(me)] = { name = me, at = math.max(now, old and old.at + 1 or 0), on = on }
   touched()
   return e
+end
+
+-- A member's own pledge on a live player entry; gold 0 withdraws it. Returns the entry and
+-- what happened ("placed", "raised", "lowered", "withdrawn"), or nil when nothing changed.
+function Data.SetBounty(store, k, me, gold, now)
+  local e = store.players[k]
+  if not e or e.status ~= "active" then return nil end
+  if type(gold) ~= "number" or gold ~= math.floor(gold) or gold < 0 or gold > Data.GOLD_MAX then return nil end
+  e.bounties = e.bounties or {}
+  local mk = key(me)
+  local old = e.bounties[mk]
+  local was = old and old.gold or 0
+  if was == gold then return nil end
+  e.bounties[mk] = { name = me, gold = gold, at = math.max(now, old and old.at + 1 or 0) }
+  touched()
+  return e, gold == 0 and "withdrawn" or (was == 0 and "placed" or (gold > was and "raised" or "lowered")), was
 end
 
 -- A sighting: { at, zone, sub, by, guid, class, level, guild }. What the new sighting does

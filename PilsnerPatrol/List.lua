@@ -161,6 +161,52 @@ function List.Vote(name, on)
   return true, (on and "vote added for " or "vote withdrawn for ") .. entry.name .. " (heat " .. Data.Heat(entry) .. ")."
 end
 
+-- This member's bounty on a listed player, in whole gold; 0 withdraws it. A bounty is a
+-- pledge the guild sees and nothing more: the addon holds no gold and pays nothing.
+function List.Bounty(name, gold)
+  local ok, why = ready()
+  if not ok then return false, why end
+  local key = Data.Key(name or "")
+  local entry = ns.store.players[key]
+  if not entry or entry.status ~= "active" then return false, "'" .. tostring(name) .. "' is not on the list. Add them first (/pp add)." end
+  if type(gold) ~= "number" or gold ~= math.floor(gold) or gold < 0 or gold > Data.GOLD_MAX then
+    return false, "a bounty is 1 to " .. Data.GOLD_MAX .. " gold, whole gold only (0 withdraws yours)."
+  end
+  local now, me = ns.Now(), ns.me
+  local _, what = Data.SetBounty(ns.store, key, me, gold, now)
+  if not what then
+    if gold == 0 then return true, "you have no bounty on " .. entry.name .. "." end
+    return true, "your bounty on " .. entry.name .. " is already " .. gold .. "g."
+  end
+  local total = Data.Bounty(entry)
+  local said
+  if what == "withdrawn" then
+    said = "your bounty on " .. entry.name .. " is withdrawn" .. (total > 0 and (" (" .. total .. "g left from others).") or ".")
+  else
+    -- A pledger stands behind the entry: the pledge brings their vote when they had none.
+    local voted = Data.Vote(ns.store, key, me, true, now)
+    if voted then changed("v:" .. key .. "\t" .. Data.Key(me)) end
+    said = ("your bounty on %s is %dg%s%s. Paying it is between you and whoever kills them."):format(entry.name, gold,
+      total > gold and (" (" .. total .. "g with the others')") or "", voted and "; your vote is added" or "")
+  end
+  changed("o:" .. key .. "\t" .. Data.Key(me))
+  return true, said, what
+end
+
+-- A member's pledge just arrived: a line in chat, with "spotted" on.
+function List.BountyHeard(item)
+  if not ns.db.settings.spotted or not ns.store then return end
+  local entry = ns.store.players[item.key]
+  if not entry or entry.status ~= "active" then return end
+  local p, total = item.pledge, Data.Bounty(entry)
+  if p.gold == 0 then
+    ns.printf(("%s withdrew a bounty on %s%s."):format(p.name, entry.name, total > 0 and (" (" .. total .. "g left)") or ""))
+  else
+    ns.printf(("%s %s %dg on %s%s."):format(p.name, (item.was or 0) > 0 and "changed a bounty to" or "put a bounty of", p.gold, entry.name,
+      total > p.gold and (" (" .. total .. "g in all)") or ""))
+  end
+end
+
 -- ---- sightings (this session) ----
 -- { kind = "seen" | "kill", name, guild, zone, sub, by, at, tier }, newest first.
 List.sightings = {}

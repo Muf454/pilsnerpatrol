@@ -34,6 +34,7 @@ local function onMenu(_, root, context)
       local _, text = ns.List.Remove("p", entry.name)
       ns.printf(text)
     end))
+    root:CreateButton("Set a bounty...", ns.Safe("menu", function() ns.Dialog.Open({ mode = "bounty", kind = "p", name = entry.name }) end))
   else
     info.seen = true
     root:CreateButton("Add to kill on sight", ns.Safe("menu", function()

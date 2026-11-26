@@ -26,9 +26,9 @@ test("window: players sort by heat, then last seen; columns and status", functio
   eq(plain(rows[2].cells[1]), "Seen One")
   eq(rows[2].cells[2], "Some Guild")
   eq(rows[2].cells[3], "33")
-  eq(rows[2].cells[8], "Stranglethorn Vale, just now, by Olga Stark")
-  eq(plain(rows[3].cells[8]), "never")
-  eq(#a.ns.UI.Columns("players"), 8)
+  eq(rows[2].cells[9], "Stranglethorn Vale, just now, by Olga Stark")
+  eq(plain(rows[3].cells[9]), "never")
+  eq(#a.ns.UI.Columns("players"), 9)
   a.ns.UI.sort = "name"
   eq(plain(a.ns.UI.Rows("players")[1].cells[1]), "Cold One")
   a.ns.UI.sort = "seen"

@@ -2,10 +2,16 @@
 --
 -- Messages (fields joined with "^", "~" escapes it; field 1 is the protocol version, field
 -- 2 the type; unknown types are ignored and later versions may add fields at the end):
---   E G V K   one item each: a player, a guild, a vote, a kill counter (formats in Data.lua)
---   H  hello      addonVersion nonce listHash flag     flag "l" = first hello after login
---   B  buckets    helloNonce bucketNonce hashes        hashes = 32 buckets x 5 hex digits
---   D  differ     bucketNonce buckets                  buckets = one base-36 digit each
+--   E G V K O one item each: a player, a guild, a vote, a kill counter, a bounty pledge
+--                 (formats in Data.lua)
+--   H  hello      addonVersion nonce listHash flag [bountyHash]   flag "l" = first hello after login
+--   B  buckets    helloNonce bucketNonce hashes [bountyHashes]    hashes = 32 buckets x 5 hex digits
+--   D  differ     bucketNonce buckets [bountyBuckets]             buckets = one base-36 digit each
+--
+-- Mixed versions (0.2.0 added O and the bracketed fields): a 0.1.0 client ignores a type it
+-- does not know and fields after the ones it reads, and the list hash covers exactly what
+-- 0.1.0 hashes, so the two agree on the list. Pledges have a hash of their own, in the
+-- added fields (8 buckets x 5 hex digits); a client that does not send it is not asked.
 --   S  sighting   name seenAt by zone sub class level guild guid
 --   P  present    addonVersion                         answer to a login hello
 --
@@ -26,7 +32,7 @@
 --
 -- What is not accepted: a sender that is not in the guild roster, a muted member's edits, a
 -- time in the future (clamped to now), more than about 30 items a minute from one sender
--- outside a sync, and a vote or kill counter that belongs to someone other than its sender
+-- outside a sync, and a vote, kill counter or pledge that belongs to someone other than its sender
 -- (outside a sync, where members relay each other's so that members who were offline get
 -- them).
 local _, ns = ...
@@ -221,7 +227,7 @@ function Comm.Hello(flag)
   Data.Sweep(ns.store, ns.Now())
   local hash = Data.Hashes(ns.store)
   myHello = { nonce = nonce(), at = ns.Clock() }
-  pushRaw("H", ns.VERSION, myHello.nonce, hash, flag or "")
+  pushRaw("H", ns.VERSION, myHello.nonce, hash, flag or "", (Data.BountyHashes(ns.store)))
   return true
 end
 
@@ -283,7 +289,7 @@ local function onItem(fields, sender)
   if Comm.Muted(sender) or Comm.Muted(item.by) then return end
   local live = item.owner and Data.SameMember(sender, item.owner)
   if item.owner and not live and not inSync(sender) then
-    Comm.stats.dropped = Comm.stats.dropped + 1 -- a vote or counter that is not the sender's own
+    Comm.stats.dropped = Comm.stats.dropped + 1 -- a vote, counter or pledge that is not the sender's own
     return
   end
   if not allowed(sender) then
@@ -299,12 +305,14 @@ local function onItem(fields, sender)
     if item.type == "K" and live and (item.grew or 0) > 0 and now - item.victim.lastAt < 300 and ns.Kills then
       ns.Kills.Heard(item.member, item.victim)
     end
+    if item.type == "O" and live and now - item.pledge.at < 300 then ns.List.BountyHeard(item) end
     if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
   end
 end
 
 local function onHello(fields, sender)
   local version, hn, theirs, flag = fields[3] or "", fields[4] or "", fields[5] or "", fields[6] or ""
+  local theirBounty = fields[7] or "" -- empty from 0.1.0, which has no pledges to compare
   if hn == "" then return end
   helloFrom[hn] = sender
   peers[sender].version = version
@@ -316,27 +324,32 @@ local function onHello(fields, sender)
     ns.After(ns.Random(2, 20), function() pushRaw("P", ns.VERSION) end)
   end
   Data.Sweep(ns.store, ns.Now())
-  if Data.Hashes(ns.store) == theirs then return end
-  pending[hn] = true
+  local bountyDiffers = theirBounty ~= "" and theirBounty ~= Data.BountyHashes(ns.store)
+  if Data.Hashes(ns.store) == theirs and not bountyDiffers then return end
+  pending[hn] = { bounty = bountyDiffers }
   ns.After(ns.Random(1, 6), function()
     if not pending[hn] or not ns.store then return end
     pending[hn] = nil
     local _, buckets = Data.Hashes(ns.store)
+    local _, bounty = Data.BountyHashes(ns.store)
     local bn = nonce()
     myBuckets[bn] = ns.Clock()
     exempt[sender] = ns.Clock() + SYNC_WINDOW -- we ask them for their side
-    pushRaw("B", hn, bn, buckets)
+    pushRaw("B", hn, bn, buckets, bounty)
   end)
 end
 
 local function onBuckets(fields, sender)
-  local hn, bn, theirs = fields[3] or "", fields[4] or "", fields[5] or ""
+  local hn, bn, theirs, theirBounty = fields[3] or "", fields[4] or "", fields[5] or "", fields[6] or ""
   if #theirs ~= Data.BUCKETS * 5 or bn == "" then return end
+  if #theirBounty ~= Data.BOUNTY_BUCKETS * 5 then theirBounty = "" end
   bucketsFrom[bn] = sender
   local clock = ns.Clock()
   if helloFrom[hn] then exempt[helloFrom[hn]] = clock + SYNC_WINDOW end
   local _, mine = Data.Hashes(ns.store)
-  if pending[hn] and mine == theirs then pending[hn] = nil end -- they said what we would have
+  local _, mineBounty = Data.BountyHashes(ns.store)
+  -- They said what we would have (an answer without pledges only when ours are not asked for).
+  if pending[hn] and mine == theirs and (theirBounty == mineBounty or (theirBounty == "" and not pending[hn].bounty)) then pending[hn] = nil end
   if not myHello or myHello.nonce ~= hn or clock - myHello.at > SYNC_WINDOW then return end
   local differ, list = {}, {}
   for i = 0, Data.BUCKETS - 1 do
@@ -345,10 +358,25 @@ local function onBuckets(fields, sender)
       list[#list + 1] = Data.B36(i)
     end
   end
-  if #list == 0 then return end
+  local differBounty, listBounty = {}, {}
+  if theirBounty ~= "" then
+    for i = 0, Data.BOUNTY_BUCKETS - 1 do
+      if mineBounty:sub(i * 5 + 1, i * 5 + 5) ~= theirBounty:sub(i * 5 + 1, i * 5 + 5) then
+        differBounty[i] = true
+        listBounty[#listBounty + 1] = Data.B36(i)
+      end
+    end
+  end
+  if #list == 0 and #listBounty == 0 then return end
   exempt[sender] = clock + SYNC_WINDOW -- our D asks them for their side
+  -- Entries first: a pledge is only taken for an entry the receiver has.
   for _, id in ipairs(Data.BucketItems(ns.store, differ)) do push({ id = id }) end
-  pushRaw("D", bn, table.concat(list))
+  for _, id in ipairs(Data.BountyBucketItems(ns.store, differBounty)) do push({ id = id }) end
+  if #listBounty > 0 then
+    pushRaw("D", bn, table.concat(list), table.concat(listBounty))
+  else
+    pushRaw("D", bn, table.concat(list)) -- as 0.1.0 writes it
+  end
 end
 
 local function onDiffer(fields)
@@ -361,11 +389,20 @@ local function onDiffer(fields)
     local i = Data.Un36(c)
     if i and i < Data.BUCKETS then differ[i] = true end
   end
-  for _, id in ipairs(Data.BucketItems(ns.store, differ)) do
-    local h = heard[id]
-    -- Left out: what was heard in exactly our form since our B (they have it already).
-    if not (h and h.at >= myBuckets[bn] and h.digest == Data.Digest(ns.store, id)) then push({ id = id }) end
+  local differBounty = {}
+  for c in (fields[5] or ""):gmatch(".") do
+    local i = Data.Un36(c)
+    if i and i < Data.BOUNTY_BUCKETS then differBounty[i] = true end
   end
+  local function answer(ids)
+    for _, id in ipairs(ids) do
+      local h = heard[id]
+      -- Left out: what was heard in exactly our form since our B (they have it already).
+      if not (h and h.at >= myBuckets[bn] and h.digest == Data.Digest(ns.store, id)) then push({ id = id }) end
+    end
+  end
+  answer(Data.BucketItems(ns.store, differ))
+  answer(Data.BountyBucketItems(ns.store, differBounty))
   Comm.stats.lastSync = ns.Now()
 end
 
@@ -440,7 +477,7 @@ function Comm.OnMessage(prefix, text, channel, sender)
   Comm.stats.received = Comm.stats.received + 1
   peers[sender] = peers[sender] or { name = sender }
   peers[sender].at = ns.Now()
-  if kind == "E" or kind == "G" or kind == "V" or kind == "K" then
+  if kind == "E" or kind == "G" or kind == "V" or kind == "K" or kind == "O" then
     onItem(fields, sender)
   elseif kind == "H" then
     onHello(fields, sender)

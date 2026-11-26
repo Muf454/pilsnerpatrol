@@ -11,7 +11,7 @@ local color = fmt.color
 
 UI.VIEWS = { { "players", "Players" }, { "guilds", "Guilds" }, { "sightings", "Sightings" }, { "kills", "Kills" }, { "removed", "Removed" } }
 local COLUMNS = {
-  players = { { "Name", 140, "name" }, { "Guild", 110 }, { "Lvl", 30 }, { "Heat", 110, "heat" }, { "Killed", 44 }, { "Note", 160 }, { "Added by", 90 }, { "Last seen", 190, "seen" } },
+  players = { { "Name", 140, "name" }, { "Guild", 110 }, { "Lvl", 30 }, { "Heat", 110, "heat" }, { "Bounty", 56, "bounty" }, { "Killed", 44 }, { "Note", 130 }, { "Added by", 90 }, { "Last seen", 170, "seen" } },
   guilds = { { "Guild", 200 }, { "Note", 380 }, { "Added by", 130 }, { "Changed", 160 } },
   sightings = { { "", 50 }, { "Name", 170 }, { "Guild", 140 }, { "Where", 250 }, { "By", 140 }, { "When", 120 } },
   kills = { { "#", 30 }, { "Member", 200 }, { "KoS kills", 80 }, { "Targets", 80 }, { "Last kill", 480 } },
@@ -36,11 +36,12 @@ function UI.Rows(view)
   if view == "players" then
     local list = {}
     for key, e in pairs(store.players) do
-      if e.status == "active" then list[#list + 1] = { key = key, e = e, heat = Data.Heat(e) } end
+      if e.status == "active" then list[#list + 1] = { key = key, e = e, heat = Data.Heat(e), bounty = (Data.Bounty(e)) } end
     end
     local sort = UI.sort
     table.sort(list, function(a, b)
-      if sort == "heat" and a.heat ~= b.heat then return a.heat > b.heat end
+      if sort == "bounty" and a.bounty ~= b.bounty then return a.bounty > b.bounty end
+      if (sort == "heat" or sort == "bounty") and a.heat ~= b.heat then return a.heat > b.heat end
       if sort ~= "name" and a.e.seenAt ~= b.e.seenAt then return a.e.seenAt > b.e.seenAt end
       return a.key < b.key
     end)
@@ -49,7 +50,7 @@ function UI.Rows(view)
       local _, killed = Data.KillersOf(store, item.key)
       rows[#rows + 1] = { kind = "p", key = item.key, cells = {
         fmt.class(e.class, e.name), e.guild, e.level > 0 and tostring(e.level) or "", UI.HeatText(item.heat),
-        killed > 0 and tostring(killed) or "", e.note, e.addedBy, ns.List.LastSeen(e, true) or color(fmt.MUTED, "never"),
+        item.bounty > 0 and color(fmt.GOLD, item.bounty .. "g") or "", killed > 0 and tostring(killed) or "", e.note, e.addedBy, ns.List.LastSeen(e, true) or color(fmt.MUTED, "never"),
       } }
     end
   elseif view == "guilds" then
@@ -145,6 +146,8 @@ function UI.Detail(row)
         for i = 1, math.min(#killers, 6) do parts[#parts + 1] = killers[i].name .. " " .. killers[i].count end
         lines[#lines + 1] = color(fmt.GOOD, "Killed " .. total .. (total == 1 and " time" or " times") .. " by the guild: ") .. table.concat(parts, ", ")
       end
+      local bounty = e.status == "active" and Data.BountyText(e)
+      if bounty then lines[#lines + 1] = color(fmt.GOLD, bounty) .. color(fmt.MUTED, "   (a pledge: paid by hand, by those who set it)") end
     end
     if e.status == "active" then
       buttons[#buttons + 1] = { "Remove", act(ns.List.Remove, row.kind, e.name) }
@@ -152,6 +155,7 @@ function UI.Detail(row)
       if row.kind == "p" then
         local mine = Data.HasVote(e, ns.me)
         buttons[#buttons + 1] = { mine and "Withdraw vote" or "Add vote", act(ns.List.Vote, e.name, not mine) }
+        buttons[#buttons + 1] = { "Bounty...", function() ns.Dialog.Open({ mode = "bounty", kind = "p", name = e.name }) end }
       end
     else
       buttons[#buttons + 1] = { "Restore", act(ns.List.Restore, row.kind, e.name) }
@@ -257,7 +261,7 @@ function UI.Edit(parent, width, height, multi)
 end
 
 -- ---- the window ----
-local ROWS, ROW_H, WIDTH, HEIGHT, PAD = 12, 18, 910, 474, 10
+local ROWS, ROW_H, WIDTH, HEIGHT, PAD, COLS = 12, 18, 910, 490, 10, 9
 local frame, tabs, headers, rowFrames, detailLines, detailButtons = nil, {}, {}, {}, {}, {}
 local selected
 
@@ -268,7 +272,7 @@ local function draw()
     tab.bg:SetColorTexture(tab.view == UI.view and 0.26 or 0.16, tab.view == UI.view and 0.3 or 0.18, tab.view == UI.view and 0.38 or 0.22, 1)
   end
   local x = PAD
-  for i = 1, 8 do
+  for i = 1, COLS do
     local col = columns[i]
     local h = headers[i]
     if col then
@@ -294,7 +298,7 @@ local function draw()
       if isSelected then chosen = row end
       rf.bg:SetColorTexture(0.2, 0.24, 0.32, isSelected and 0.9 or (row.near and 0.35 or 0))
       local cx = 4
-      for c = 1, 8 do
+      for c = 1, COLS do
         local cell, col = rf.cells[c], columns[c]
         if col then
           cell:SetPoint("LEFT", rf, "LEFT", cx, 0)
@@ -319,8 +323,8 @@ local function draw()
     end
   end
   local lines, buttons = UI.Detail(chosen)
-  for i = 1, 5 do detailLines[i]:SetText(lines[i] or "") end
-  for i = 1, 3 do
+  for i = 1, 6 do detailLines[i]:SetText(lines[i] or "") end
+  for i = 1, 4 do
     local b, spec = detailButtons[i], buttons[i]
     if spec then
       b:SetLabel(spec[1])
@@ -404,7 +408,7 @@ local function build()
   end)
   frame.prompt:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -34, -5)
 
-  for i = 1, 8 do
+  for i = 1, COLS do
     local h = CreateFrame("Button", nil, frame)
     h.label = UI.Label(h)
     h.label:SetPoint("LEFT", h, "LEFT", 4, 0)
@@ -422,7 +426,7 @@ local function build()
     rf:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -94 - (i - 1) * ROW_H)
     rf.bg = fill(rf, 0.2, 0.24, 0.32, 0)
     rf.cells = {}
-    for c = 1, 8 do
+    for c = 1, COLS do
       rf.cells[c] = UI.Label(rf)
       rf.cells[c]:SetWordWrap(false)
     end
@@ -442,16 +446,16 @@ local function build()
   local strip = frame:CreateTexture(nil, "ARTWORK")
   strip:SetColorTexture(0.12, 0.13, 0.16, 1)
   strip:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, top)
-  strip:SetSize(WIDTH - PAD * 2, 112)
-  for i = 1, 5 do
+  strip:SetSize(WIDTH - PAD * 2, 128)
+  for i = 1, 6 do
     detailLines[i] = UI.Label(frame)
     detailLines[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + 6, top - 6 - (i - 1) * 15)
     detailLines[i]:SetWidth(WIDTH - PAD * 2 - 12)
     detailLines[i]:SetWordWrap(false)
   end
-  for i = 1, 3 do
+  for i = 1, 4 do
     local b = UI.Button(frame, "", 110, function(self) if self.fn then self.fn() end UI.Refresh() end)
-    b:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + 6 + (i - 1) * 116, top - 86)
+    b:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + 6 + (i - 1) * 116, top - 102)
     detailButtons[i] = b
   end
   frame.status = UI.Label(frame)

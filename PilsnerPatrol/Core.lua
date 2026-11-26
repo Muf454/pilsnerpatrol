@@ -9,7 +9,7 @@
 --     messages only) and never changes a setting of the game.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "0.1.1"
+ns.VERSION = "0.2.0"
 ns.modules = {}
 ns.NO_GUILD = "(no guild)"
 
@@ -212,6 +212,10 @@ ns.On("ADDON_LOADED", function(name)
   if s.prompt == nil then s.prompt = true end
   s.muted = s.muted or {}
   s.window = s.window or {}
+  s.nearby = s.nearby or {}
+  if s.nearby.on == nil then s.nearby.on = true end
+  if s.nearby.always == nil then s.nearby.always = false end
+  if s.nearby.locked == nil then s.nearby.locked = false end
   ns.db = db
 end)
 

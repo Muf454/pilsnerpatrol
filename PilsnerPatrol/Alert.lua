@@ -9,7 +9,7 @@ local fmt = ns.fmt
 
 local function votes(n) return n == 1 and "1 vote" or (n .. " votes") end
 
--- "KoS (Hunted, 12 votes): Name <Guild>: note (added by X)"
+-- "KoS (Hunted, 12 votes, bounty 40g): Name <Guild>: note (added by X)"
 function Alert.Text(info, match)
   local e = match.entry
   local who = info.name .. (info.guild ~= "" and (" <" .. info.guild .. ">") or "")
@@ -17,7 +17,8 @@ function Alert.Text(info, match)
   local by = e.addedBy ~= "" and (" (added by " .. e.addedBy .. ")") or ""
   if match.kind == "guild" then return "KoS guild: " .. who .. note .. by end
   local tier = Data.Tier(match.heat)
-  return ("KoS (%s, %s): %s%s%s"):format(tier.name, votes(match.heat), who, note, by)
+  local bounty = Data.Bounty(e)
+  return ("KoS (%s, %s%s): %s%s%s"):format(tier.name, votes(match.heat), bounty > 0 and (", bounty " .. bounty .. "g") or "", who, note, by)
 end
 
 local banner
@@ -72,7 +73,9 @@ function Alert.TooltipLines(info)
     return { { "KoS guild" .. note .. by, 1, 0.2, 0.2 } }
   end
   local tier = Data.Tier(match.heat)
-  local lines = { { ("Kill on sight (%s, %s)%s%s"):format(tier.name, votes(match.heat), note, by), 1, 0.2, 0.2 } }
+  local bounty = Data.Bounty(e)
+  local lines = { { ("Kill on sight (%s, %s)%s%s%s"):format(tier.name, votes(match.heat), bounty > 0 and (" \194\183 bounty " .. bounty .. "g") or "", note, by), 1, 0.2, 0.2 } }
+  if bounty > 0 then lines[#lines + 1] = { Data.BountyText(e), 0.91, 0.71, 0.3 } end
   local seen = ns.List.LastSeen(e)
   if seen then lines[#lines + 1] = { "Last seen: " .. seen, 0.75, 0.75, 0.75 } end
   local _, killed = Data.KillersOf(ns.store, match.key)

@@ -11,6 +11,8 @@ local HELP = {
   "/pp guild [<guild name>[: <note>]]: add a guild (no name: your target's guild).",
   "/pp remove <name>, /pp removeguild <name>, /pp restore <name> (within 60 days).",
   "/pp note <name>: <note> changes a note. /pp vote <name> and /pp unvote <name>: your vote.",
+  "/pp bounty <name> <gold>: put your bounty on a listed player (whole gold; 0 withdraws it; without gold: show it). /pp bounties lists them.",
+  "/pp nearby: the Nearby box on or off. /pp nearby lock, unlock, always, auto, reset.",
   "/pp killer [note]: add whoever killed you last. /pp here: who was seen in your zone.",
   "/pp list, /pp kills, /pp sync, /pp sound on|off, /pp spotted on|off, /pp prompt on|off|reset.",
   "/pp mute <member>, /pp unmute <member>: ignore a member's changes on this computer. /pp debug: sync and kill checks.",
@@ -83,6 +85,34 @@ function commands.note(rest)
 end
 function commands.vote(rest) say(ns.List.Vote(rest, true)) end
 function commands.unvote(rest) say(ns.List.Vote(rest, false)) end
+-- "First Last 25", "First Last: 25g", "First Last" (show). Names hold no digits.
+function commands.bounty(rest)
+  local name, gold = rest:match("^(.-)%s*[:%s]%s*(%d+)%s*[gG]?$")
+  if not name or name == "" then
+    name = rest:gsub("%s*:%s*$", "")
+    if name == "" then return printf("/pp bounty <name> <gold> puts your bounty on a listed player; 0 withdraws it.") end
+    local entry = ns.store and Data.FindPlayer(ns.store, name)
+    if not entry then return printf("'" .. name .. "' is not on the list.") end
+    return printf(entry.name .. ": " .. (Data.BountyText(entry) or "no bounty."))
+  end
+  say(ns.List.Bounty(name:gsub('^"(.*)"$', "%1"), tonumber(gold)))
+end
+function commands.bounties()
+  if not ns.store then return printf("the guild's list is not loaded yet.") end
+  local list = {}
+  for _, e in pairs(ns.store.players) do
+    if e.status == "active" and Data.Bounty(e) > 0 then list[#list + 1] = e end
+  end
+  if #list == 0 then return printf("no bounties. /pp bounty <name> <gold> puts one on a listed player.") end
+  table.sort(list, function(a, b)
+    local ta, tb = Data.Bounty(a), Data.Bounty(b)
+    if ta ~= tb then return ta > tb end
+    return a.name < b.name
+  end)
+  printf(#list .. (#list == 1 and " bounty" or " bounties") .. (#list > 15 and " (the 15 highest):" or ":"))
+  for i = 1, math.min(#list, 15) do print("  " .. list[i].name .. ": " .. Data.BountyText(list[i])) end
+end
+function commands.nearby(rest) printf(ns.Nearby.Command(rest:lower())) end
 function commands.killer(rest)
   local killer = ns.Death.last
   if not killer then return printf("no player is known to have killed you this session.") end

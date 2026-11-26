@@ -1,4 +1,4 @@
--- Dialog: the small Add / Edit note dialog, and the prompt after being killed by a player.
+-- Dialog: the small Add / Edit note / Bounty dialog, and the prompt after being killed by a player.
 -- Same plain look as the window. What the dialog holds and does is in Dialog.Model, .Room,
 -- .Fit, .Describe and .Submit, which the tests use without a frame.
 local _, ns = ...
@@ -8,7 +8,7 @@ ns.Dialog = Dialog
 local UI, fmt = ns.UI, ns.fmt
 local color = fmt.color
 
--- What the dialog starts with. opts: mode ("add" | "edit"), kind ("p" | "g"), name, note,
+-- What the dialog starts with. opts: mode ("add" | "edit" | "bounty"), kind ("p" | "g"), name, note,
 -- guid, class, level, guild, seen. An add without a name takes the current target when it
 -- is an enemy player (never inside an instance).
 function Dialog.Model(opts)
@@ -28,7 +28,18 @@ function Dialog.Model(opts)
   -- Already listed: the add is a vote, and the note can be changed.
   local entry = m.kind == "p" and ns.store and Data.FindPlayer(ns.store, m.name)
   if entry and m.mode == "add" and m.note == "" then m.note = entry.note end
+  -- The gold box: this member's own pledge when the player is listed.
+  local mine = entry and entry.bounties and entry.bounties[Data.Key(ns.me or "")]
+  m.gold = (mine and mine.gold > 0) and tostring(mine.gold) or ""
   return m
+end
+
+-- What the gold box holds as a number: 0 when empty, nil when it is not 0 to 9999 whole gold.
+function Dialog.Gold(text)
+  text = (text or ""):gsub("%s", ""):gsub("[gG]$", "")
+  if text == "" then return 0 end
+  if not text:match("^%d+$") or #text > 4 then return nil end
+  return tonumber(text)
 end
 
 -- The read-only line under the name: what is known, and whether they are listed already.
@@ -45,6 +56,10 @@ function Dialog.Describe(m, name, kind)
       parts[#parts + 1] = ns.List.ListedBy(entry) .. (Data.HasVote(entry, ns.me) and "" or ": add your vote")
       local seen = ns.List.LastSeen(entry)
       if seen then parts[#parts + 1] = "Last seen: " .. seen end
+    end
+    if m.mode == "bounty" then
+      if not entry then return "Not on the list: add them first." end
+      return (Data.BountyText(entry) or "No bounty yet.") .. "  Yours: whole gold, 1 to " .. Data.GOLD_MAX .. "; 0 or empty withdraws it. A pledge only: you pay it by hand."
     end
   else
     local entry = ns.store and Data.FindGuild(ns.store, name)
@@ -64,16 +79,29 @@ end
 -- The note as it will be kept, and how many bytes are left.
 function Dialog.Fit(m, text, name, kind) return Data.Fit(text or "", Dialog.Room(m, name, kind)) end
 
-function Dialog.Submit(m, name, note, kind)
+-- `gold`: the gold box's text. In an add it is optional and only for a player.
+function Dialog.Submit(m, name, note, kind, gold)
   name, kind = Data.Clean(name or m.name), kind or m.kind
+  local amount = Dialog.Gold(gold or m.gold or "")
+  if m.mode == "bounty" then
+    if not amount then return false, "a bounty is 1 to " .. Data.GOLD_MAX .. " gold, whole gold only." end
+    return ns.List.Bounty(name, amount)
+  end
   note = Dialog.Fit(m, note or m.note, name, kind)
   if m.mode == "edit" then return ns.List.SetNote(kind, name, note) end
   if kind == "g" then return ns.List.AddGuild(name, note) end
+  if not amount then return false, "a bounty is 1 to " .. Data.GOLD_MAX .. " gold, whole gold only (leave the box empty for none)." end
   local info = { name = name }
   if Data.Key(name) == Data.Key(m.unitName or "") then
     info.guid, info.class, info.level, info.guild, info.seen = m.guid, m.class, m.level, m.guild, m.seen
   end
-  return ns.List.AddPlayer(info, note)
+  local ok, text, what = ns.List.AddPlayer(info, note)
+  if ok and amount > 0 then
+    -- Added (or voted for) and pledged in one go. An empty box leaves an old pledge alone.
+    local _, more, pledged = ns.List.Bounty(name, amount)
+    if pledged then text = text .. " " .. more:sub(1, 1):upper() .. more:sub(2) end
+  end
+  return ok, text, what
 end
 
 -- ---- the frame ----
@@ -91,17 +119,25 @@ local function update()
   frame.player.bg:SetColorTexture(kind == "p" and 0.26 or 0.16, kind == "p" and 0.3 or 0.18, kind == "p" and 0.38 or 0.22, 1)
   frame.guild.bg:SetColorTexture(kind == "g" and 0.26 or 0.16, kind == "g" and 0.3 or 0.18, kind == "g" and 0.38 or 0.22, 1)
   local listed = model.mode == "add" and kind == "p" and ns.store and Data.FindPlayer(ns.store, name)
-  frame.ok:SetLabel(model.mode == "edit" and "Save" or (listed and "Add vote" or "Add"))
+  frame.ok:SetLabel(model.mode == "edit" and "Save" or (model.mode == "bounty" and "Set bounty" or (listed and "Add vote" or "Add")))
+  local bounty = model.mode == "bounty"
+  frame.note:SetShown(not bounty)
+  frame.noteLabel:SetShown(not bounty)
+  frame.left:SetShown(not bounty)
+  local gold = bounty or (model.mode == "add" and kind == "p")
+  frame.gold:SetShown(gold)
+  frame.goldLabel:SetShown(gold)
+  frame.goldLabel:SetText(color(fmt.MUTED, bounty and "Your bounty (gold)" or "Bounty (gold, optional)"))
 end
 
 local function submit()
-  local ok, text = Dialog.Submit(model, frame.name:GetText(), frame.note:GetText(), kind)
+  local ok, text = Dialog.Submit(model, frame.name:GetText(), frame.note:GetText(), kind, frame.gold:GetText())
   if text then ns.printf(text) end
   if ok then frame:Hide() end
 end
 
 local function setKind(k)
-  if model.mode == "edit" then return end
+  if model.mode ~= "add" then return end
   if k == "g" and kind ~= "g" and model.guild ~= "" then frame.name:SetText(model.guild) end
   if k == "p" and kind ~= "p" and model.unitName ~= "" then frame.name:SetText(model.unitName) end
   kind = k
@@ -109,7 +145,7 @@ local function setKind(k)
 end
 
 local function build()
-  frame = UI.Panel("PilsnerPatrolDialog", 380, 268, "DIALOG")
+  frame = UI.Panel("PilsnerPatrolDialog", 380, 292, "DIALOG")
   frame:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
   frame:SetMovable(true)
   frame:RegisterForDrag("LeftButton")
@@ -142,12 +178,22 @@ local function build()
 
   local noteLabel = UI.Label(frame, color(fmt.MUTED, "Note (everyone in the guild sees it and may change it)"))
   noteLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -112)
+  frame.noteLabel = noteLabel
   frame.note = UI.Edit(frame, 356, 84, true)
   frame.note:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -126)
   frame.note.onEscape = function() frame:Hide() end
   frame.note:SetScript("OnTextChanged", ns.Safe("dialog", function() update() end))
   frame.left = UI.Label(frame)
   frame.left:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -214)
+  -- The bounty: a pledge in whole gold. Under the note in an add, alone in the bounty mode.
+  frame.goldLabel = UI.Label(frame)
+  frame.goldLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -232)
+  frame.gold = UI.Edit(frame, 60, 22)
+  frame.gold:SetPoint("TOPLEFT", frame, "TOPLEFT", 150, -227)
+  frame.gold.onEscape = function() frame:Hide() end
+  frame.gold:SetScript("OnEnterPressed", ns.Safe("dialog", function() submit() end))
+  if frame.gold.SetNumeric then frame.gold:SetNumeric(true) end
+  if frame.gold.SetMaxLetters then frame.gold:SetMaxLetters(4) end
 
   frame.ok = UI.Button(frame, "Add", 90, submit)
   frame.ok:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, 12)
@@ -162,15 +208,16 @@ function Dialog.Open(opts)
     if not frame then build() end
     model = Dialog.Model(opts)
     kind = model.kind
-    frame.title:SetText(color(fmt.GOLD, model.mode == "edit" and "Edit note" or "Add to kill on sight"))
+    frame.title:SetText(color(fmt.GOLD, model.mode == "edit" and "Edit note" or (model.mode == "bounty" and "Bounty" or "Add to kill on sight")))
     frame.name:SetText(model.name)
-    frame.name:SetEnabled(model.mode ~= "edit")
+    frame.name:SetEnabled(model.mode == "add")
     frame.note:SetText(model.note)
-    frame.player:SetShown(model.mode ~= "edit")
-    frame.guild:SetShown(model.mode ~= "edit")
+    frame.gold:SetText(model.gold)
+    frame.player:SetShown(model.mode == "add")
+    frame.guild:SetShown(model.mode == "add")
     frame:Show()
     update()
-    if model.name == "" then frame.name:SetFocus() else frame.note:SetFocus() end
+    if model.mode == "bounty" then frame.gold:SetFocus() elseif model.name == "" then frame.name:SetFocus() else frame.note:SetFocus() end
   end)
   if not ok then
     ns.Error("Dialog", err)

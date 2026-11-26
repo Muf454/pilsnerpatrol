@@ -35,6 +35,9 @@ local function widget(client, kind, name)
   end
   function f:GetText() return self.text or "" end
   function f:GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
+  function f:GetLeft() return rawget(self, "left") or 100 end
+  function f:GetTop() return rawget(self, "top") or 500 end
+  function f:SetHeight(h) self.height = h end
   function f:SetFocus() client.focus = self end
   function f:ClearFocus() if client.focus == self then client.focus = nil end end
   return setmetatable(f, { __index = function() return function() return widget(client, "Region") end end })
@@ -163,6 +166,17 @@ function Client:see(token, u)
   else self:fire("NAME_PLATE_UNIT_ADDED", token) end
 end
 
+-- Combat lockdown starts after the "disabled" event's handlers and is over before the
+-- "enabled" event's, as on the client.
+function Client:enterCombat()
+  self:fire("PLAYER_REGEN_DISABLED")
+  self.combat = true
+end
+function Client:leaveCombat()
+  self.combat = false
+  self:fire("PLAYER_REGEN_ENABLED")
+end
+
 function Client:slash(text) self.env.SlashCmdList.PILSNERPATROL(text) end
 function Client:hash() return (self.ns.Data.Hashes(self.ns.store)) end
 function Client:player(name) return self.ns.store.players[self.ns.Data.Key(name)] end
@@ -185,7 +199,7 @@ function World:client(name, opts)
     units = {}, printed = {}, sounds = {}, notices = {}, errors = {}, menus = {}, cvars = { nameplateShowEnemies = true },
     zone = opts.zone or "Stranglethorn Vale", sub = opts.sub or "", instance = false, combat = false, lockdown = false,
     throttle = { tokens = 10, at = world.clock }, throttled = 0, online = true, recap = nil,
-    guid = "Player-1-" .. name:gsub("%W", ""), seed = 0, roster = opts.roster,
+    guid = "Player-1-" .. name:gsub("%W", ""), seed = 0, roster = opts.roster, secureOps = {}, blocked = {},
   }, Client)
   for i = 1, #name do c.seed = (c.seed * 31 + name:byte(i)) % 2147483647 end
   local function random(a, b)
@@ -211,8 +225,30 @@ function World:client(name, opts)
     c.printed[#c.printed + 1] = table.concat(parts, " ")
   end
   env.issecretvalue = function(v) return v == H.SECRET end
-  env.CreateFrame = function(kind, frameName)
+  env.CreateFrame = function(kind, frameName, _, template)
     local f = widget(c, kind, frameName)
+    if type(template) == "string" and template:find("Secure") then
+      -- A secure frame: every change is recorded, and one made in combat lockdown is
+      -- refused as the client refuses it (c.blocked; a test asserts it stays empty).
+      f.secure, f.attrs, f.vis = true, {}, true
+      local function guard(op, apply)
+        f[op] = function(self, ...)
+          local call = { frame = frameName, op = op, args = { ... } }
+          if c.combat then
+            c.blocked[#c.blocked + 1] = call
+            return
+          end
+          c.secureOps[#c.secureOps + 1] = call
+          return apply(self, ...)
+        end
+      end
+      guard("SetAttribute", function(self, k, v) self.attrs[k] = v end)
+      guard("Show", function(self) self.vis = true end)
+      guard("Hide", function(self) self.vis = false end)
+      guard("SetPoint", function(self, ...) self.point = { ... } end)
+      guard("ClearAllPoints", function(self) self.point = nil end)
+      guard("SetSize", function() end)
+    end
     c.frames[#c.frames + 1] = f
     if frameName then c.named[frameName] = f end
     return f
@@ -311,8 +347,10 @@ function World:client(name, opts)
 
   local ns = {}
   c.ns = ns
-  for _, file in ipairs(tocFiles(world.dir)) do
-    local chunk = assert(loadfile(world.dir .. "/" .. file))
+  -- opts.dir: another version of the addon for this client (test/v0.1.0 is 0.1.0 as released).
+  local dir = opts.dir or world.dir
+  for _, file in ipairs(tocFiles(dir)) do
+    local chunk = assert(loadfile(dir .. "/" .. file))
     setfenv(chunk, env)
     chunk(ADDON, ns)
   end

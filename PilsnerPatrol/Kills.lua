@@ -80,15 +80,15 @@ end
 
 -- A kill, yours or a member's: into the Sightings view and, with "spotted" on, into chat.
 function Kills.Heard(member, victim, heat)
-  if heat == nil and ns.store then
-    local entry = Data.FindPlayer(ns.store, victim.name)
-    heat = entry and Data.Heat(entry) or nil
-  end
+  local entry = ns.store and Data.FindPlayer(ns.store, victim.name)
+  if heat == nil then heat = entry and Data.Heat(entry) or nil end
+  -- Said only: who pays whom is the members' own business.
+  local bounty = entry and Data.BountyText(entry, true)
   local tier = heat and heat > 0 and Data.Tier(heat).name or nil
   ns.List.Note({ kind = "kill", name = victim.name, guild = victim.guild, zone = victim.zone, sub = "", by = member, at = victim.lastAt, tier = tier })
   if ns.db.settings.spotted then
-    ns.printf(("%s killed %s%s%s%s."):format(member, victim.name, victim.guild ~= "" and (" <" .. victim.guild .. ">") or "",
-      tier and (" (" .. tier .. ")") or "", victim.zone ~= "" and (" in " .. victim.zone) or ""))
+    ns.printf(("%s killed %s%s%s%s%s."):format(member, victim.name, victim.guild ~= "" and (" <" .. victim.guild .. ">") or "",
+      tier and (" (" .. tier .. ")") or "", victim.zone ~= "" and (" in " .. victim.zone) or "", bounty and (": " .. bounty) or ""))
   end
 end
 

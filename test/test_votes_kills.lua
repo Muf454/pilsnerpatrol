@@ -326,7 +326,7 @@ test("kills: the leaderboard is ordered by kills, then by the latest kill", func
   local rows = a.ns.UI.Rows("kills")
   eq(rows[1].cells[2], "Olga Stark")
   eq(rows[1].cells[3], "3")
-  eq(a.ns.UI.Rows("players")[1].cells[5], "3", "the entry's row shows how often the guild killed them")
+  eq(a.ns.UI.Rows("players")[1].cells[6], "3", "the entry's row shows how often the guild killed them")
   -- Each saw the targets at times the others were not told of; a sync evens that out.
   a:slash("sync")
   w:advance(90)
